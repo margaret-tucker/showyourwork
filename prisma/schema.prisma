@@ -1,0 +1,254 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Users & Auth ───────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  username      String    @unique
+  email         String    @unique
+  passwordHash  String
+  displayName   String?
+  bio           String?
+  avatarUrl     String?
+  website       String?
+  location      String?
+  // ActivityPub federation
+  apId          String?   @unique // https://showyourwork.example/users/alice
+  apInbox       String?
+  apOutbox      String?
+  publicKey     String?   @db.Text
+  privateKey    String?   @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  projects      Project[]
+  posts         Post[]
+  comments      Comment[]
+  likes         Like[]
+  bookmarks     Bookmark[]
+  followers     Follow[]      @relation("following")
+  following     Follow[]      @relation("follower")
+  notifications Notification[] @relation("recipient")
+  actorEvents   Notification[] @relation("actor")
+  tags          UserTag[]
+
+  @@index([username])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("follower", fields: [followerId], references: [id])
+  following User @relation("following", fields: [followingId], references: [id])
+
+  @@unique([followerId, followingId])
+}
+
+// ─── Projects (Board-based) ────────────────────────────────
+
+model Project {
+  id          String   @id @default(cuid())
+  title       String
+  slug        String
+  description String?  @db.Text
+  visibility  Visibility @default(PUBLIC)
+  craftType   String?  // e.g. "ceramics", "woodworking", "illustration"
+  medium      String?  // e.g. "clay", "watercolor", "digital"
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+
+  boards      Board[]
+  posts       Post[]
+  tags        ProjectTag[]
+
+  @@unique([userId, slug])
+  @@index([craftType])
+}
+
+enum Visibility {
+  PUBLIC
+  UNLISTED
+  PRIVATE
+}
+
+model Board {
+  id        String   @id @default(cuid())
+  title     String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  cards     Card[]
+}
+
+model Card {
+  id          String   @id @default(cuid())
+  title       String?
+  content     String?  @db.Text
+  cardType    CardType @default(NOTE)
+  imageUrl    String?
+  linkUrl     String?
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  boardId     String
+  board       Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+}
+
+enum CardType {
+  NOTE
+  IMAGE
+  REFERENCE
+  MILESTONE
+  INSPIRATION
+}
+
+// ─── Posts (Feed items) ────────────────────────────────────
+
+model Post {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  imageUrl  String?
+  // ActivityPub
+  apId      String?  @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id])
+
+  comments  Comment[]
+  likes     Like[]
+  bookmarks Bookmark[]
+  tags      PostTag[]
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+  postId    String
+  post      Post    @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User @relation(fields: [userId], references: [id])
+  postId    String
+  post      Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User @relation(fields: [userId], references: [id])
+  postId    String
+  post      Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+}
+
+// ─── Tags & Discovery ──────────────────────────────────────
+
+model Tag {
+  id       String @id @default(cuid())
+  name     String @unique // e.g. "ceramics", "woodworking", "weaving"
+  category TagCategory @default(CRAFT)
+
+  posts    PostTag[]
+  projects ProjectTag[]
+  users    UserTag[]
+
+  @@index([name])
+}
+
+enum TagCategory {
+  CRAFT
+  MEDIUM
+  TECHNIQUE
+  STYLE
+}
+
+model PostTag {
+  postId String
+  tagId  String
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id])
+
+  @@id([postId, tagId])
+}
+
+model ProjectTag {
+  projectId String
+  tagId     String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id])
+
+  @@id([projectId, tagId])
+}
+
+model UserTag {
+  userId String
+  tagId  String
+  user   User @relation(fields: [userId], references: [id])
+  tag    Tag  @relation(fields: [tagId], references: [id])
+
+  @@id([userId, tagId])
+}
+
+// ─── Notifications ─────────────────────────────────────────
+
+model Notification {
+  id          String   @id @default(cuid())
+  type        NotificationType
+  read        Boolean  @default(false)
+  referenceId String?  // ID of the related post/comment/project
+  createdAt   DateTime @default(now())
+
+  userId      String
+  user        User @relation("recipient", fields: [userId], references: [id])
+  actorId     String
+  actor       User @relation("actor", fields: [actorId], references: [id])
+
+  @@index([userId, read])
+}
+
+enum NotificationType {
+  FOLLOW
+  LIKE
+  COMMENT
+  PROJECT_UPDATE
+  MENTION
+}
